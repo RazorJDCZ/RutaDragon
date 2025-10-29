@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Escape Room Académico</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <h1 class="logo">🎯 Escape Room Académico</h1>
+            <div class="nav-links">
+                <span id="user-name">👤 Cargando...</span>
+                <a href="/dashboard" class="active">Dashboard</a>
+                <a href="/scoreboard">Ranking</a>
+                <a href="#" onclick="logout()">Salir</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div id="alert-container"></div>
+
+        <!-- Team Info -->
+        <div id="team-section" class="card" style="display: none;">
+            <div class="card-header">
+                <h2>Mi Equipo</h2>
+            </div>
+            <div id="team-info"></div>
+        </div>
+
+        <!-- Team Creation/Join -->
+        <div id="no-team-section" class="card" style="display: none;">
+            <div class="card-header">
+                <h2>Unirse a un Equipo</h2>
+            </div>
+            <div class="team-options">
+                <div class="team-option">
+                    <h3>Crear Equipo Nuevo</h3>
+                    <form id="create-team-form">
+                        <div class="form-group">
+                            <input type="text" id="team-name" placeholder="Nombre del equipo" required>
+                        </div>
+                        <div class="form-group">
+                            <input type="text" id="team-logo" placeholder="Emoji del equipo (ej: 🚀)" maxlength="2">
+                        </div>
+                        <button type="submit" class="btn btn-primary">Crear Equipo</button>
+                    </form>
+                </div>
+                <div class="team-option">
+                    <h3>Unirse con Código</h3>
+                    <form id="join-team-form">
+                        <div class="form-group">
+                            <input type="text" id="join-code" placeholder="Código de equipo" required>
+                        </div>
+                        <button type="submit" class="btn btn-secondary">Unirse</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Activities -->
+        <div class="card">
+            <div class="card-header">
+                <h2>Actividades Disponibles</h2>
+            </div>
+            <div id="activities-list" class="activities-grid">
+                <p>Cargando actividades...</p>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const API_URL = '';
+        let currentUser = null;
+        let currentTeam = null;
+        let socket = null;
+
+        function showAlert(type, message) {
+            const container = document.getElementById('alert-container');
+            const alert = document.createElement('div');
+            alert.className = `alert alert-${type}`;
+            alert.textContent = message;
+            container.appendChild(alert);
+            setTimeout(() => alert.remove(), 5000);
+        }
+
+        async function logout() {
+            try {
+                await fetch(API_URL + '/api/auth/logout', {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+            } catch (e) {}
+            window.location.href = '/login';
+        }
+
+        async function loadCurrentUser() {
+            try {
+                const response = await fetch(API_URL + '/api/auth/me', {
+                    credentials: 'include'
+                });
+
+                if (!response.ok) {
+                    window.location.href = '/login';
+                    return;
+                }
+
+                currentUser = await response.json();
+                document.getElementById('user-name').textContent = `👤 ${currentUser.name || currentUser.email}`;
+            } catch (error) {
+                window.location.href = '/login';
+            }
+        }
+
+        async function loadActivities() {
+            try {
+                const response = await fetch(API_URL + '/api/activities', {
+                    credentials: 'include'
+                });
+
+                const activities = await response.json();
+                const container = document.getElementById('activities-list');
+
+                if (activities.length === 0) {
+                    container.innerHTML = '<p>No hay actividades disponibles.</p>';
+                    return;
+                }
+
+                container.innerHTML = activities.map(activity => `
+                    <div class="activity-card">
+                        <h3>${activity.name}</h3>
+                        <p>${activity.description || 'Sin descripción'}</p>
+                        <div class="activity-meta">
+                            <span class="badge badge-${activity.state}">${activity.state}</span>
+                        </div>
+                        <button class="btn btn-primary" onclick="openActivity(${activity.id})">
+                            Ver Retos
+                        </button>
+                    </div>
+                `).join('');
+            } catch (error) {
+                showAlert('error', 'Error al cargar actividades');
+            }
+        }
+
+        async function checkTeamStatus() {
+            // For simplicity, we'll check if user has teams
+            // In a real app, you'd need to specify which activity
+            const activities = await fetch(API_URL + '/api/activities', { credentials: 'include' }).then(r => r.json());
+
+            if (activities.length > 0) {
+                // Check if user has team for first activity
+                // This is simplified - in production you'd handle multiple activities
+                document.getElementById('no-team-section').style.display = 'block';
+            }
+        }
+
+        document.getElementById('create-team-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const activities = await fetch(API_URL + '/api/activities', { credentials: 'include' }).then(r => r.json());
+            if (activities.length === 0) {
+                showAlert('error', 'No hay actividades disponibles');
+                return;
+            }
+
+            const teamName = document.getElementById('team-name').value;
+            const logo = document.getElementById('team-logo').value || '🎯';
+
+            try {
+                const response = await fetch(API_URL + `/api/activities/${activities[0].id}/teams`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ name: teamName, logo })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    showAlert('success', `¡Equipo creado! Código: ${data.join_code}`);
+                    setTimeout(() => location.reload(), 2000);
+                } else {
+                    showAlert('error', data.error || 'Error al crear equipo');
+                }
+            } catch (error) {
+                showAlert('error', 'Error de conexión');
+            }
+        });
+
+        document.getElementById('join-team-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const joinCode = document.getElementById('join-code').value;
+
+            try {
+                const response = await fetch(API_URL + '/api/teams/join', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ join_code: joinCode })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    showAlert('success', '¡Te uniste al equipo!');
+                    setTimeout(() => location.reload(), 1500);
+                } else {
+                    showAlert('error', data.error || 'Error al unirse al equipo');
+                }
+            } catch (error) {
+                showAlert('error', 'Error de conexión');
+            }
+        });
+
+        function openActivity(activityId) {
+            window.location.href = `/challenges?activity=${activityId}`;
+        }
+
+        // Initialize
+        window.addEventListener('load', async () => {
+            await loadCurrentUser();
+            await loadActivities();
+            await checkTeamStatus();
+        });
+    </script>
+</body>
+</html>

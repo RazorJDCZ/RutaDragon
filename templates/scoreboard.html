@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ranking - Escape Room Académico</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <h1 class="logo">🎯 Escape Room Académico</h1>
+            <div class="nav-links">
+                <span id="user-name">👤 Cargando...</span>
+                <a href="/dashboard">Dashboard</a>
+                <a href="/scoreboard" class="active">Ranking</a>
+                <a href="#" onclick="logout()">Salir</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div class="card">
+            <div class="card-header">
+                <h2>🏆 Ranking en Tiempo Real</h2>
+                <div class="activity-selector">
+                    <select id="activity-select" onchange="loadScoreboard()">
+                        <option value="">Selecciona una actividad...</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="scoreboard-container">
+                <p class="text-center">Selecciona una actividad para ver el ranking</p>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h3>📊 Estadísticas</h3>
+            </div>
+            <div id="stats-container" class="stats-grid">
+                <!-- Stats will be populated here -->
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const API_URL = '';
+        let socket = null;
+        let currentActivityId = null;
+
+        function showAlert(type, message) {
+            const container = document.createElement('div');
+            container.className = `alert alert-${type}`;
+            container.textContent = message;
+            document.querySelector('.container').insertBefore(container, document.querySelector('.container').firstChild);
+            setTimeout(() => container.remove(), 5000);
+        }
+
+        async function logout() {
+            try {
+                await fetch(API_URL + '/api/auth/logout', {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+            } catch (e) {}
+            window.location.href = '/login';
+        }
+
+        async function loadCurrentUser() {
+            try {
+                const response = await fetch(API_URL + '/api/auth/me', {
+                    credentials: 'include'
+                });
+
+                if (!response.ok) {
+                    window.location.href = '/login';
+                    return;
+                }
+
+                const user = await response.json();
+                document.getElementById('user-name').textContent = `👤 ${user.name || user.email}`;
+            } catch (error) {
+                window.location.href = '/login';
+            }
+        }
+
+        async function loadActivities() {
+            try {
+                const response = await fetch(API_URL + '/api/activities', {
+                    credentials: 'include'
+                });
+
+                const activities = await response.json();
+                const select = document.getElementById('activity-select');
+
+                activities.forEach(activity => {
+                    const option = document.createElement('option');
+                    option.value = activity.id;
+                    option.textContent = activity.name;
+                    select.appendChild(option);
+                });
+
+                // Auto-select first activity
+                if (activities.length > 0) {
+                    select.value = activities[0].id;
+                    loadScoreboard();
+                }
+            } catch (error) {
+                showAlert('error', 'Error al cargar actividades');
+            }
+        }
+
+        async function loadScoreboard() {
+            const activityId = document.getElementById('activity-select').value;
+            if (!activityId) return;
+
+            currentActivityId = activityId;
+
+            try {
+                const response = await fetch(API_URL + `/api/activities/${activityId}/scoreboard`, {
+                    credentials: 'include'
+                });
+
+                const scoreboard = await response.json();
+                renderScoreboard(scoreboard);
+                calculateStats(scoreboard);
+
+                // Connect to WebSocket for this activity
+                if (socket) {
+                    socket.emit('leave_activity', { activity_id: parseInt(currentActivityId) });
+                }
+                initWebSocket(activityId);
+            } catch (error) {
+                showAlert('error', 'Error al cargar ranking');
+            }
+        }
+
+        function renderScoreboard(scoreboard) {
+            const container = document.getElementById('scoreboard-container');
+
+            if (scoreboard.length === 0) {
+                container.innerHTML = '<p class="text-center">No hay equipos registrados</p>';
+                return;
+            }
+
+            container.innerHTML = `
+                <table class="scoreboard-table">
+                    <thead>
+                        <tr>
+                            <th>Posición</th>
+                            <th>Equipo</th>
+                            <th>Puntos</th>
+                            <th>Retos</th>
+                            <th>Último Solve</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${scoreboard.map(entry => {
+                            const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : '';
+                            const medal = entry.rank === 1 ? '🥇' : entry.rank === 2 ? '🥈' : entry.rank === 3 ? '🥉' : '';
+
+                            return `
+                                <tr class="${rankClass}">
+                                    <td>
+                                        <span class="rank-badge ${rankClass}">
+                                            ${medal || entry.rank}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <span class="team-name">
+                                            ${entry.logo || '🎯'} ${entry.team_name}
+                                        </span>
+                                    </td>
+                                    <td><strong>${entry.score}</strong></td>
+                                    <td>${entry.solve_count}</td>
+                                    <td>${entry.last_solve ? formatTime(entry.last_solve) : '-'}</td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
+        function calculateStats(scoreboard) {
+            const container = document.getElementById('stats-container');
+
+            if (scoreboard.length === 0) {
+                container.innerHTML = '<p>No hay datos disponibles</p>';
+                return;
+            }
+
+            const totalScore = scoreboard.reduce((sum, t) => sum + t.score, 0);
+            const avgScore = Math.round(totalScore / scoreboard.length);
+            const maxScore = Math.max(...scoreboard.map(t => t.score));
+            const totalSolves = scoreboard.reduce((sum, t) => sum + t.solve_count, 0);
+
+            container.innerHTML = `
+                <div class="stat-card">
+                    <div class="stat-value">${scoreboard.length}</div>
+                    <div class="stat-label">Equipos</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${avgScore}</div>
+                    <div class="stat-label">Puntos Promedio</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${maxScore}</div>
+                    <div class="stat-label">Puntos Máximos</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${totalSolves}</div>
+                    <div class="stat-label">Retos Resueltos</div>
+                </div>
+            `;
+        }
+
+        function formatTime(isoString) {
+            const date = new Date(isoString);
+            const now = new Date();
+            const diff = Math.floor((now - date) / 1000);
+
+            if (diff < 60) return `hace ${diff}s`;
+            if (diff < 3600) return `hace ${Math.floor(diff / 60)}m`;
+            if (diff < 86400) return `hace ${Math.floor(diff / 3600)}h`;
+            return date.toLocaleDateString();
+        }
+
+        function initWebSocket(activityId) {
+            if (!socket) {
+                socket = io();
+
+                socket.on('connect', () => {
+                    console.log('WebSocket connected');
+                    socket.emit('join_activity', { activity_id: parseInt(activityId) });
+                });
+
+                socket.on('score_update', (data) => {
+                    console.log('Score update:', data);
+                    loadScoreboard();
+                });
+
+                socket.on('challenge_unlocked', (data) => {
+                    loadScoreboard();
+                });
+            } else {
+                socket.emit('join_activity', { activity_id: parseInt(activityId) });
+            }
+        }
+
+        // Auto-refresh scoreboard every 30 seconds
+        setInterval(() => {
+            if (currentActivityId) {
+                loadScoreboard();
+            }
+        }, 30000);
+
+        // Initialize
+        window.addEventListener('load', async () => {
+            await loadCurrentUser();
+            await loadActivities();
+        });
+    </script>
+</body>
+</html>

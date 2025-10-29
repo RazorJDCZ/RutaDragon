@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Retos - Escape Room Académico</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <h1 class="logo">🎯 Escape Room Académico</h1>
+            <div class="nav-links">
+                <span id="user-name">👤 Cargando...</span>
+                <span id="team-score" class="score-badge">0 pts</span>
+                <a href="/dashboard">Dashboard</a>
+                <a href="/scoreboard">Ranking</a>
+                <a href="#" onclick="logout()">Salir</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div id="alert-container"></div>
+
+        <div class="challenge-header card">
+            <h2 id="activity-name">Cargando...</h2>
+            <div class="progress-stats">
+                <div class="stat">
+                    <span class="stat-value" id="solved-count">0</span>
+                    <span class="stat-label">Resueltos</span>
+                </div>
+                <div class="stat">
+                    <span class="stat-value" id="total-count">0</span>
+                    <span class="stat-label">Total</span>
+                </div>
+                <div class="stat">
+                    <span class="stat-value" id="current-score">0</span>
+                    <span class="stat-label">Puntos</span>
+                </div>
+            </div>
+        </div>
+
+        <div id="challenges-container" class="challenge-grid">
+            <p>Cargando retos...</p>
+        </div>
+    </main>
+
+    <!-- Challenge Modal -->
+    <div id="challenge-modal" class="modal">
+        <div class="modal-content">
+            <span class="modal-close" onclick="closeModal()">&times;</span>
+            <div id="modal-body"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = '';
+        const urlParams = new URLSearchParams(window.location.search);
+        const activityId = urlParams.get('activity');
+        let socket = null;
+        let currentUser = null;
+        let currentTeam = null;
+        let challenges = [];
+
+        function showAlert(type, message) {
+            const container = document.getElementById('alert-container');
+            const alert = document.createElement('div');
+            alert.className = `alert alert-${type}`;
+            alert.textContent = message;
+            container.appendChild(alert);
+            setTimeout(() => alert.remove(), 5000);
+        }
+
+        async function logout() {
+            try {
+                await fetch(API_URL + '/api/auth/logout', {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+            } catch (e) {}
+            window.location.href = '/login';
+        }
+
+        async function loadCurrentUser() {
+            try {
+                const response = await fetch(API_URL + '/api/auth/me', {
+                    credentials: 'include'
+                });
+
+                if (!response.ok) {
+                    window.location.href = '/login';
+                    return;
+                }
+
+                currentUser = await response.json();
+                document.getElementById('user-name').textContent = `👤 ${currentUser.name || currentUser.email}`;
+            } catch (error) {
+                window.location.href = '/login';
+            }
+        }
+
+        async function loadActivity() {
+            try {
+                const response = await fetch(API_URL + `/api/activities/${activityId}`, {
+                    credentials: 'include'
+                });
+
+                const activity = await response.json();
+                document.getElementById('activity-name').textContent = activity.name;
+            } catch (error) {
+                showAlert('error', 'Error al cargar actividad');
+            }
+        }
+
+        async function loadChallenges() {
+            try {
+                const response = await fetch(API_URL + `/api/activities/${activityId}/challenges`, {
+                    credentials: 'include'
+                });
+
+                challenges = await response.json();
+                renderChallenges();
+                updateStats();
+            } catch (error) {
+                showAlert('error', 'Error al cargar retos');
+                document.getElementById('challenges-container').innerHTML =
+                    '<p class="text-center">Error al cargar retos. ¿Tienes un equipo asignado?</p>';
+            }
+        }
+
+        function renderChallenges() {
+            const container = document.getElementById('challenges-container');
+
+            if (challenges.length === 0) {
+                container.innerHTML = '<p class="text-center">No hay retos disponibles.</p>';
+                return;
+            }
+
+            container.innerHTML = challenges.map(challenge => {
+                const statusClass = challenge.solved ? 'solved' : (challenge.unlocked ? 'unlocked' : 'locked');
+                const statusIcon = challenge.solved ? '✅' : (challenge.unlocked ? '🔓' : '🔒');
+                const statusText = challenge.solved ? 'Completado' : (challenge.unlocked ? 'Disponible' : 'Bloqueado');
+
+                return `
+                    <div class="challenge-card ${statusClass}" ${challenge.unlocked ? `onclick="openChallenge(${challenge.id})"` : ''}>
+                        <div class="challenge-status">${statusIcon}</div>
+                        <h3>${challenge.title}</h3>
+                        <p class="challenge-category">${challenge.category || 'General'}</p>
+                        <div class="challenge-points">${challenge.points} pts</div>
+                        <div class="challenge-badge">${statusText}</div>
+                        ${challenge.max_attempts ? `<div class="challenge-attempts">Max ${challenge.max_attempts} intentos</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function updateStats() {
+            const solved = challenges.filter(c => c.solved).length;
+            const total = challenges.length;
+            const score = challenges.filter(c => c.solved).reduce((sum, c) => sum + c.points, 0);
+
+            document.getElementById('solved-count').textContent = solved;
+            document.getElementById('total-count').textContent = total;
+            document.getElementById('current-score').textContent = score;
+            document.getElementById('team-score').textContent = `${score} pts`;
+        }
+
+        function openChallenge(challengeId) {
+            const challenge = challenges.find(c => c.id === challengeId);
+            if (!challenge || !challenge.unlocked) return;
+
+            const modal = document.getElementById('challenge-modal');
+            const body = document.getElementById('modal-body');
+
+            const hintsHTML = challenge.hints ? challenge.hints.map((hint, idx) => `
+                <div class="hint-item ${hint.used ? 'used' : ''}">
+                    <strong>💡 Pista ${idx + 1}</strong> (${hint.cost_points} pts)
+                    ${hint.used ?
+                        `<p>${hint.content}</p>` :
+                        `<button class="btn btn-small btn-warning" onclick="useHint(${hint.id})">Revelar</button>`
+                    }
+                </div>
+            `).join('') : '';
+
+            body.innerHTML = `
+                <h2>${challenge.title}</h2>
+                <div class="challenge-category-badge">${challenge.category}</div>
+                <div class="challenge-statement">${marked.parse(challenge.statement || '')}</div>
+
+                ${challenge.solved ? `
+                    <div class="alert alert-success">
+                        ✅ ¡Reto completado! (${challenge.points} puntos)
+                    </div>
+                ` : `
+                    <form id="submit-form" onsubmit="submitAnswer(event, ${challengeId})">
+                        <div class="form-group">
+                            <label>Tu Respuesta:</label>
+                            <input type="text" id="answer-input" placeholder="Escribe tu respuesta" required autofocus>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Enviar Respuesta</button>
+                    </form>
+                `}
+
+                ${hintsHTML ? `
+                    <div class="hints-section">
+                        <h3>💡 Pistas Disponibles</h3>
+                        ${hintsHTML}
+                    </div>
+                ` : ''}
+            `;
+
+            modal.style.display = 'block';
+        }
+
+        function closeModal() {
+            document.getElementById('challenge-modal').style.display = 'none';
+        }
+
+        async function submitAnswer(event, challengeId) {
+            event.preventDefault();
+            const answer = document.getElementById('answer-input').value;
+
+            try {
+                const response = await fetch(API_URL + `/api/challenges/${challengeId}/submit`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ answer })
+                });
+
+                const data = await response.json();
+
+                if (data.correct) {
+                    showAlert('success', `¡Correcto! +${data.points_awarded} puntos`);
+                    closeModal();
+                    await loadChallenges();
+
+                    if (data.unlocked_challenges && data.unlocked_challenges.length > 0) {
+                        showAlert('info', `🎉 ${data.unlocked_challenges.length} nuevo(s) reto(s) desbloqueado(s)!`);
+                    }
+                } else {
+                    showAlert('error', 'Respuesta incorrecta. Inténtalo de nuevo.');
+                    document.getElementById('answer-input').value = '';
+                    document.getElementById('answer-input').focus();
+                }
+            } catch (error) {
+                showAlert('error', 'Error al enviar respuesta');
+            }
+        }
+
+        async function useHint(hintId) {
+            if (!confirm('¿Usar esta pista? Se descontarán puntos.')) return;
+
+            try {
+                const response = await fetch(API_URL + `/api/hints/${hintId}/use`, {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    showAlert('info', `Pista revelada (-${data.cost} pts)`);
+                    await loadChallenges();
+                    // Re-open the modal to show the revealed hint
+                    const challengeId = challenges.find(c =>
+                        c.hints && c.hints.some(h => h.id === hintId)
+                    )?.id;
+                    if (challengeId) {
+                        closeModal();
+                        setTimeout(() => openChallenge(challengeId), 500);
+                    }
+                } else {
+                    showAlert('error', data.error || 'Error al usar pista');
+                }
+            } catch (error) {
+                showAlert('error', 'Error de conexión');
+            }
+        }
+
+        // WebSocket for real-time updates
+        function initWebSocket() {
+            socket = io();
+
+            socket.on('connect', () => {
+                console.log('WebSocket connected');
+                socket.emit('join_activity', { activity_id: parseInt(activityId) });
+            });
+
+            socket.on('score_update', (data) => {
+                console.log('Score update:', data);
+                loadChallenges();
+            });
+
+            socket.on('challenge_unlocked', (data) => {
+                showAlert('success', `🎉 Nuevo reto desbloqueado: ${data.challenge_title}`);
+                loadChallenges();
+            });
+        }
+
+        // Close modal when clicking outside
+        window.onclick = function(event) {
+            const modal = document.getElementById('challenge-modal');
+            if (event.target == modal) {
+                closeModal();
+            }
+        };
+
+        // Initialize
+        window.addEventListener('load', async () => {
+            if (!activityId) {
+                showAlert('error', 'No se especificó una actividad');
+                setTimeout(() => window.location.href = '/dashboard', 2000);
+                return;
+            }
+
+            await loadCurrentUser();
+            await loadActivity();
+            await loadChallenges();
+            initWebSocket();
+        });
+    </script>
+</body>
+</html>

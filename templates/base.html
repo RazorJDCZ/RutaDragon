@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Escape Room Académico{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <h1 class="logo">🎯 Escape Room Académico</h1>
+            <div class="nav-links">
+                {% if current_user.is_authenticated %}
+                    <span>👤 {{ current_user.name or current_user.email }}</span>
+                    <a href="/dashboard">Dashboard</a>
+                    <a href="/scoreboard">Ranking</a>
+                    {% if current_user.role in ['admin', 'teacher'] %}
+                        <a href="/admin">Admin</a>
+                    {% endif %}
+                    <a href="#" onclick="logout()">Salir</a>
+                {% else %}
+                    <a href="/login">Iniciar Sesión</a>
+                    <a href="/register">Registrarse</a>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer>
+        <p>Plataforma de Escape Room Académico - v1.0</p>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

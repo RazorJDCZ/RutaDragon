@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  web:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      - FLASK_ENV=production
+      - SECRET_KEY=${SECRET_KEY:-change-this-secret-key-in-production}
+      - DATABASE_URL=postgresql://escaperoom:escaperoom@db/escaperoom
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - ./uploads:/app/uploads
+    command: gunicorn --worker-class eventlet -w 1 --bind 0.0.0.0:5000 app:app
+
+  db:
+    image: postgres:15
+    environment:
+      - POSTGRES_USER=escaperoom
+      - POSTGRES_PASSWORD=escaperoom
+      - POSTGRES_DB=escaperoom
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+volumes:
+  postgres_data:
+  redis_data:
